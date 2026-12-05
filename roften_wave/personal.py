@@ -57,6 +57,12 @@ class PersonalStations:
                     status TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS personal_azura (
+                    owner INTEGER PRIMARY KEY,
+                    station_id INTEGER NOT NULL UNIQUE,
+                    shortcode TEXT NOT NULL UNIQUE,
+                    ready INTEGER NOT NULL DEFAULT 0
+                );
                 CREATE TABLE IF NOT EXISTS personal_audio (
                     owner INTEGER NOT NULL,
                     id TEXT NOT NULL,
@@ -308,6 +314,13 @@ class PersonalStations:
                 "SELECT title FROM personal_history WHERE owner=? ORDER BY id DESC LIMIT 10", (owner,)
             )]
 
+    def azura_ready(self, owner: int) -> bool:
+        with self.store.lock:
+            row = self.store.connection.execute(
+                "SELECT ready FROM personal_azura WHERE owner=?", (owner,)
+            ).fetchone()
+        return bool(row and row["ready"])
+
     def can_stream(self, owner: int, revision: int) -> bool:
         row = self.station(owner)
         return bool(row and row.status == "active" and row.revision == revision)
@@ -376,11 +389,11 @@ def stream_key(secret: str, station: Station, *, native: bool = False) -> str:
 
 
 async def station_stream(stations: PersonalStations, owner: int, revision: int) -> AsyncIterator[bytes]:
-    if owner in stations.listeners:
+    if owner in stations.listeners or stations.azura_ready(owner):
         return
     stations.listeners.add(owner)
     try:
-        while stations.can_stream(owner, revision):
+        while stations.can_stream(owner, revision) and not stations.azura_ready(owner):
             item = stations.next_audio(owner)
             if item is None:
                 return
@@ -394,7 +407,7 @@ async def station_stream(stations: PersonalStations, owner: int, revision: int) 
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             )
             try:
-                while stations.can_stream(owner, revision):
+                while stations.can_stream(owner, revision) and not stations.azura_ready(owner):
                     if generation != stations.interruptions.get(owner, 0):
                         stations.finish_audio(owner, queue_id)
                         break
