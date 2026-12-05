@@ -177,6 +177,11 @@ def test_bot_private_application_and_admin_buttons(stations):
         await dispatcher.feed_update(bot, update(2, data="ps:key", number=12))
         assert session.sent[-1].text.startswith("https://wave.example.test/personal/stream.mp3?key=")
         assert stations.active(2).revision == 1
+        await dispatcher.feed_update(bot, update(2, text="/station", number=13))
+        assert all(button.web_app is None for row in session.sent[-1].reply_markup.inline_keyboard for button in row)
+        await dispatcher.feed_update(bot, update(2, text="/stream", number=14))
+        assert session.sent[-1].text.startswith("https://wave.example.test/personal/stream.mp3?key=")
+
         await dispatcher.feed_update(bot, update(1, data="ps:a:stop:2:1", number=7))
         assert stations.station(2).status == "disabled"
         await dispatcher.feed_update(bot, update(1, data="ps:a:enable:2:2", number=8))
