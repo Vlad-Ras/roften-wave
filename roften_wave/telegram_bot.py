@@ -6,7 +6,7 @@ import contextlib
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, BotCommand, MenuButtonCommands
 
 from .config import Config
 from .db import Store
@@ -347,6 +347,16 @@ async def launch_bot(config: Config, source: YandexSource, store: Store, player:
             await callback.answer(f"Ошибка: {type(exc).__name__}", show_alert=True)
 
     bot = Bot(config.telegram_token)
+    try:
+        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Главное меню"),
+            BotCommand(command="station", description="Личная радиостанция"),
+            BotCommand(command="stream", description="Ссылка на аудиопоток"),
+            BotCommand(command="help", description="Помощь"),
+        ])
+    except Exception as exc:
+        log.warning("Telegram command menu setup failed: %s", type(exc).__name__)
     dp = Dispatcher()
     dp.include_router(personal_router(config, stations))
     dp.include_router(router)
