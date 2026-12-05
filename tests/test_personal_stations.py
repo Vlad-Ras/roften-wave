@@ -151,13 +151,18 @@ def test_bot_private_application_and_admin_buttons(stations):
         return Update.model_validate({"update_id": number, "message": message})
 
     async def verify():
-        config = replace(load_config(), telegram_admin_ids=frozenset({1}))
+        config = replace(load_config(), telegram_admin_ids=frozenset({1}),
+                         public_app_url="https://wave.example.test", session_secret="s" * 40)
         session = Session()
         bot = Bot("100:example", session=session)
         dispatcher = Dispatcher()
         dispatcher.include_router(personal_router(config, stations))
         await dispatcher.feed_update(bot, update(2, text="/start", number=1))
         assert session.sent[-1].reply_markup.inline_keyboard[0][0].callback_data == "ps:request"
+        await dispatcher.feed_update(bot, update(2, text="/next", number=10))
+        assert "недоступна" in session.sent[-1].text
+        await dispatcher.feed_update(bot, update(2, data="control:next", number=11))
+        assert session.sent[-1].show_alert is True
         await dispatcher.feed_update(bot, update(2, data="ps:request", number=2))
         await dispatcher.feed_update(bot, update(2, text="MinecraftNick", number=3))
         pending = stations.station(2)
@@ -169,6 +174,9 @@ def test_bot_private_application_and_admin_buttons(stations):
         assert stations.station(2).status == "pending"
         await dispatcher.feed_update(bot, update(1, data="ps:a:approve:2:0", number=6))
         assert stations.active(2).nickname == "MinecraftNick"
+        await dispatcher.feed_update(bot, update(2, data="ps:key", number=12))
+        assert session.sent[-1].text.startswith("https://wave.example.test/personal/stream.mp3?key=")
+        assert stations.active(2).revision == 1
         await dispatcher.feed_update(bot, update(1, data="ps:a:stop:2:1", number=7))
         assert stations.station(2).status == "disabled"
         await dispatcher.feed_update(bot, update(1, data="ps:a:enable:2:2", number=8))
@@ -196,10 +204,13 @@ def test_http_stream_needs_owner_credentials_and_revokes_old_key(stations, monke
     wrong = {"Authorization": f"Bearer {stream_key(config.session_secret, other, native=True)}"}
     assert client.get(url).status_code == 401
     assert client.get(url, headers=wrong).status_code == 404
-    response = client.get(url, headers=auth)
+    assert client.get(url, params={"key": "invalid"}).status_code == 401
+    direct_key = stream_key(config.session_secret, own, native=True)
+    response = client.get(url, params={"key": direct_key})
     assert response.status_code == 200 and response.headers["content-type"] == "audio/mpeg"
     assert response.content
     assert stations.history(1) == ["secret-track"]
     assert stations.history(2) == []
     stations.set_enabled(1, own.revision, False)
     assert client.get(url, headers=auth).status_code == 401
+    assert client.get(url, params={"key": direct_key}).status_code == 401
