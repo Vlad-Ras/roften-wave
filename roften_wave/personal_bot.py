@@ -216,24 +216,36 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
         await callback.answer()
         await callback.message.answer("\n".join(titles) if titles else "История пока пуста.")
 
+    def stream_link(owner: int) -> str:
+        origin = player_origin()
+        if not origin:
+            raise StationError("HTTPS-адрес аудиопотока пока не настроен.")
+        station = stations.active(owner)
+        key = stream_key(config.session_secret, station, native=True)
+        return (
+            f"{origin}/personal/stream.mp3?key={key}\n\n"
+            "Скопируй ссылку в AvilixRadio или другой MP3-плеер. "
+            "Ею можно поделиться. Ссылка действует 30 дней или до отключения станции."
+        )
+
+    @router.message(Command("stream"))
+    async def stream_command(message: Message) -> None:
+        try:
+            content = stream_link(message.from_user.id)
+        except StationError as exc:
+            await message.answer(str(exc))
+            return
+        await message.answer(content, disable_web_page_preview=True)
+
     @router.callback_query(F.data == "ps:key")
     async def access_key(callback: CallbackQuery) -> None:
         try:
-            origin = player_origin()
-            if not origin:
-                raise StationError("HTTPS-адрес плеера пока не настроен.")
-            station = stations.active(callback.from_user.id)
-            key = stream_key(config.session_secret, station, native=True)
+            content = stream_link(callback.from_user.id)
         except StationError as exc:
             await callback.answer(str(exc), show_alert=True)
             return
         await callback.answer()
-        await callback.message.answer(
-            f"{origin}/personal/stream.mp3?key={key}\n\n"
-            "Скопируй ссылку в AvilixRadio или другой MP3-плеер. "
-            "Ею можно поделиться. Ссылка действует 30 дней или до отключения станции.",
-            disable_web_page_preview=True,
-        )
+        await callback.message.answer(content, disable_web_page_preview=True)
 
     @router.callback_query(F.data.regexp(TRACK_ACTION))
     async def track_action(callback: CallbackQuery) -> None:
