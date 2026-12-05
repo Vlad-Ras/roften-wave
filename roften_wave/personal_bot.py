@@ -15,6 +15,7 @@ import httpx
 
 from .config import Config
 from .personal import Audio, PersonalStations, Station, StationError, stream_key
+from .personal_azura import AzuraPersonal
 
 log = logging.getLogger(__name__)
 ADMIN_ACTION = re.compile(r"^ps:a:(approve|reject|stop|enable):([0-9]+):([0-9]+)$")
@@ -73,6 +74,7 @@ def provider_url(text: str) -> str | None:
 
 def personal_router(config: Config, stations: PersonalStations) -> Router:
     router = Router()
+    azura = AzuraPersonal.from_env(stations, config)
     router.message.filter(F.chat.type == "private")
     router.callback_query.filter(F.message.chat.type == "private")
     media_hosts = {value.strip().lower() for value in os.getenv("PERSONAL_MEDIA_HOSTS", "").split(",") if value.strip()}
@@ -106,6 +108,9 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             )
             rows.append([button("Медиатека", "ps:library:0"), button("История", "ps:history")])
             rows.append([button("Ссылка на аудиопоток", "ps:key")])
+            if azura.ready(owner):
+                rows.append([button("Сейчас в эфире", "ps:air")])
+                text += "\nВещание через AzuraCast."
         if owner in config.telegram_admin_ids:
             rows.append([button("Управление станциями", "ps:admin")])
         await message.answer(text, reply_markup=keyboard(*rows) if rows else None)
@@ -150,6 +155,8 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             return
         for station in records:
             text, controls = admin_card(station)
+            if station.status == "active" and azura.configured and not azura.ready(station.owner):
+                controls.inline_keyboard.append([button("Перенести в AzuraCast", f"ps:migrate:{station.owner}")])
             await message.answer(text, reply_markup=controls)
 
     @router.message(Command("stations"), F.from_user.id.in_(config.telegram_admin_ids))
@@ -161,6 +168,30 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
         await callback.answer()
         await administration(callback.message)
 
+    async def migrate_station(message: Message, owner: int, bot: Bot) -> None:
+        try:
+            station_id, count = await azura.migrate(owner)
+            link = await azura.stream_url(owner)
+        except StationError as exc:
+            await message.answer(f"Перенос не завершён: {exc}")
+            return
+        await message.answer(f"Станция AzuraCast #{station_id}: перенесено файлов {count}.")
+        await notify(bot, owner, f"Твоя станция перенесена в AzuraCast.\n{link}\nУправление: /station")
+
+    @router.message(Command("azmigrate"), F.from_user.id.in_(config.telegram_admin_ids))
+    async def migrate_command(message: Message, bot: Bot) -> None:
+        parts = (message.text or "").split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            await message.answer("Использование: /azmigrate Telegram_ID")
+            return
+        await message.answer("Начинаю перенос станции в AzuraCast.")
+        await migrate_station(message, int(parts[1]), bot)
+
+    @router.callback_query(F.data.regexp(r"^ps:migrate:[0-9]+$"), F.from_user.id.in_(config.telegram_admin_ids))
+    async def migrate_button(callback: CallbackQuery, bot: Bot) -> None:
+        await callback.answer("Начинаю перенос")
+        await migrate_station(callback.message, int(callback.data.rsplit(":", 1)[1]), bot)
+
     @router.callback_query(F.data.regexp(ADMIN_ACTION), F.from_user.id.in_(config.telegram_admin_ids))
     async def manage_action(callback: CallbackQuery, bot: Bot) -> None:
         action, owner_id, revision = ADMIN_ACTION.fullmatch(callback.data).groups()
@@ -169,6 +200,12 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             if action in {"approve", "reject"}:
                 result = stations.decide(owner, int(revision), action == "approve")
             else:
+                current = stations.station(owner)
+                expected = "disabled" if action == "enable" else "active"
+                if current is None or current.revision != int(revision) or current.status != expected:
+                    raise StationError("Состояние уже изменилось. Открой список станций заново.")
+                if azura.mapping(owner):
+                    await azura.set_enabled(owner, action == "enable")
                 result = stations.set_enabled(owner, int(revision), action == "enable")
         except StationError as exc:
             await callback.answer(str(exc), show_alert=True)
@@ -186,6 +223,8 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
         else:
             text, controls = admin_card(result)
             await callback.message.edit_text(text, reply_markup=controls)
+        if action == "approve" and azura.configured:
+            await migrate_station(callback.message, owner, bot)
 
     @router.callback_query(F.data.regexp(r"^ps:library:[0-9]{1,5}$"))
     async def show_library(callback: CallbackQuery) -> None:
@@ -209,14 +248,26 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
     @router.callback_query(F.data == "ps:history")
     async def show_history(callback: CallbackQuery) -> None:
         try:
-            titles = stations.history(callback.from_user.id)
+            owner = callback.from_user.id
+            if azura.ready(owner):
+                stations.active(owner)
+                result = await azura.nowplaying(owner)
+                titles = [item.get("song", {}).get("text", "") for item in result.get("song_history", [])[:10]]
+            else:
+                titles = stations.history(owner)
         except StationError as exc:
             await callback.answer(str(exc), show_alert=True)
             return
         await callback.answer()
         await callback.message.answer("\n".join(titles) if titles else "История пока пуста.")
 
-    def stream_link(owner: int) -> str:
+    async def stream_link(owner: int) -> str:
+        stations.active(owner)
+        if azura.ready(owner):
+            url = await azura.stream_url(owner)
+            return f"{url}\n\nПрямая ссылка AzuraCast. Можно делиться с друзьями и использовать в AvilixRadio."
+        if azura.configured or azura.mapping(owner):
+            raise StationError("Станция ещё не перенесена в AzuraCast. Обратись к администратору.")
         origin = player_origin()
         if not origin:
             raise StationError("HTTPS-адрес аудиопотока пока не настроен.")
@@ -231,7 +282,7 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
     @router.message(Command("stream"))
     async def stream_command(message: Message) -> None:
         try:
-            content = stream_link(message.from_user.id)
+            content = await stream_link(message.from_user.id)
         except StationError as exc:
             await message.answer(str(exc))
             return
@@ -240,19 +291,42 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
     @router.callback_query(F.data == "ps:key")
     async def access_key(callback: CallbackQuery) -> None:
         try:
-            content = stream_link(callback.from_user.id)
+            content = await stream_link(callback.from_user.id)
         except StationError as exc:
             await callback.answer(str(exc), show_alert=True)
             return
         await callback.answer()
         await callback.message.answer(content, disable_web_page_preview=True)
 
+    @router.callback_query(F.data == "ps:air")
+    async def current_air(callback: CallbackQuery) -> None:
+        owner = callback.from_user.id
+        try:
+            stations.active(owner)
+            result = await azura.nowplaying(owner)
+            song = result.get("now_playing", {}).get("song", {}).get("text", "Нет данных")
+            listeners = result.get("listeners", {}).get("total", 0)
+        except StationError as exc:
+            await callback.answer(str(exc), show_alert=True)
+            return
+        await callback.answer()
+        await callback.message.answer(f"Сейчас играет: {song}\nСлушателей: {listeners}")
+
     @router.callback_query(F.data.regexp(TRACK_ACTION))
     async def track_action(callback: CallbackQuery) -> None:
         action, audio_id = TRACK_ACTION.fullmatch(callback.data).groups()
         owner = callback.from_user.id
         try:
-            if action == "remove":
+            stations.active(owner)
+            if azura.ready(owner):
+                if action == "remove":
+                    await azura.remove(owner, audio_id)
+                    answer = "Трек удалён."
+                else:
+                    audio = stations.audio(owner, audio_id)
+                    await azura.enqueue(owner, audio_id, now=action == "now")
+                    answer = f"Запрос отправлен в очередь AzuraCast: {audio.title}"
+            elif action == "remove":
                 stations.remove_audio(owner, audio_id)
                 answer = "Трек удалён."
             else:
@@ -277,6 +351,17 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
         else:
             await message.answer("Ссылка сохранена за треком.")
 
+    async def report_upload(message: Message, owner: int, audio: Audio) -> None:
+        if azura.ready(owner):
+            try:
+                async with azura.lock(owner):
+                    await azura.upload(owner, audio.id)
+            except StationError as exc:
+                await message.answer(f"Файл сохранён локально, но ещё не загружен в AzuraCast: {exc}",
+                                     reply_markup=audio_keyboard(audio))
+                return
+        await message.answer(audio.title, reply_markup=audio_keyboard(audio))
+
     @router.message(F.audio | F.document)
     async def uploaded_file(message: Message, bot: Bot) -> None:
         owner = message.from_user.id
@@ -296,7 +381,7 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             log.warning("Personal Telegram upload failed: %s", type(exc).__name__)
             await message.answer("Не удалось загрузить аудиофайл.")
         else:
-            await message.answer(audio.title, reply_markup=audio_keyboard(audio))
+            await report_upload(message, owner, audio)
 
     @router.message(F.text.startswith("https://"))
     async def linked_file(message: Message) -> None:
@@ -326,7 +411,7 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             log.warning("Personal URL upload failed: %s", type(exc).__name__)
             await message.answer("Не удалось получить аудио по этой ссылке.")
         else:
-            await message.answer(audio.title, reply_markup=audio_keyboard(audio))
+            await report_upload(message, owner, audio)
 
     @router.message(F.text.startswith("/"), ~F.from_user.id.in_(config.telegram_admin_ids))
     async def unknown_command(message: Message) -> None:
