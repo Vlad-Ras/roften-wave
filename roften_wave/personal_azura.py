@@ -170,9 +170,9 @@ class AzuraPersonal:
             raise StationError("AzuraCast вернул данные другой станции.")
         return result
 
-    async def stream_url(self, owner):
+    async def stream_url(self, owner, *, require_ready=True):
         self.stations.active(owner)
-        if not self.ready(owner):
+        if require_ready and not self.ready(owner):
             raise StationError("Станция ещё не перенесена в AzuraCast.")
         result = await self.nowplaying(owner)
         station = result["station"]
@@ -273,7 +273,9 @@ class AzuraPersonal:
                 await self.upload(owner, row["id"], station_id=station_id, playlist_id=playlist_id)
             if not self.stations.can_stream(owner, station.revision):
                 raise StationError("Состояние станции изменилось.")
-            await self.api("POST", f"/station/{station_id}/restart")
+            if rows:
+                await self.api("POST", f"/station/{station_id}/restart")
+            await self.stream_url(owner, require_ready=False)
             with self.stations.transaction() as db:
                 db.execute("UPDATE personal_azura SET ready=1 WHERE owner=?", (owner,))
             return station_id, len(rows)
@@ -296,8 +298,9 @@ class AzuraPersonal:
             if enabled:
                 await self.api("POST", f"/station/{station_id}/restart")
             else:
-                await self.api("POST", f"/station/{station_id}/frontend/stop")
-                await self.api("POST", f"/station/{station_id}/backend/stop")
+                current = await self.find(owner)
+                if current is None or current.get("is_enabled") is not False:
+                    raise StationError("AzuraCast не подтвердил отключение станции.")
 
     async def remove(self, owner, audio_id):
         async with self.lock(owner):
