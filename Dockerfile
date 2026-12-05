@@ -16,7 +16,8 @@ RUN python -c 'import subprocess, sys, tomllib; from pathlib import Path; config
 
 COPY roften_wave ./roften_wave
 # Install only the tiny local application package; dependencies already exist.
-RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps .
+RUN chmod -R u=rwX,go=rX roften_wave \
+    && python -m pip install --no-cache-dir --no-build-isolation --no-deps .
 
 RUN useradd -r -u 10001 -m wave && mkdir /data && chown wave:wave /data
 USER wave

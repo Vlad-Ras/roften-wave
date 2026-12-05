@@ -39,12 +39,33 @@ jobs:
       - name: Set up Docker Buildx
         if: matrix.python-version == '3.12'
         uses: docker/setup-buildx-action@v3
+      - name: Match production checkout permissions
+        if: matrix.python-version == '3.12'
+        run: chmod -R go-rwx roften_wave
       - name: Docker build (shared BuildKit cache)
         if: matrix.python-version == '3.12'
         uses: docker/build-push-action@v6
         with:
           context: .
           push: false
+          load: true
           tags: roften-wave:ci
           cache-from: type=gha,scope=roften-wave-ci
           cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=roften-wave-ci,mode=max' || '' }}
+      - name: Verify the image starts as a non-root user
+        if: matrix.python-version == '3.12'
+        run: |
+          docker run --rm --network none -e APP_DATA_DIR=/data -e AUTO_START=false \
+            --entrypoint python roften-wave:ci -c '
+          import os
+
+          from fastapi.testclient import TestClient
+          from roften_wave.web import app
+
+          assert os.geteuid() != 0
+          with TestClient(app) as client:
+              response = client.get("/health")
+              response.raise_for_status()
+              assert response.json() == {"ok": True}
+              client.get("/").raise_for_status()
+          '
