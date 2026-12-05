@@ -161,8 +161,9 @@ def personal_session(body: TelegramSession, response: Response):
 @app.get("/personal/stream.mp3")
 async def personal_audio(request: Request):
     header = request.headers.get("Authorization", "")
-    native = header.startswith("Bearer ")
-    value = header[7:] if native else request.cookies.get("wave_personal", "")
+    link_key = request.query_params.get("key")
+    native = link_key is not None or header.startswith("Bearer ")
+    value = link_key if link_key is not None else (header[7:] if native else request.cookies.get("wave_personal", ""))
     try:
         data = station_signer(config.session_secret).loads(value, max_age=30 * 86400 if native else 3600)
         owner, revision = data["owner"], data["revision"]
