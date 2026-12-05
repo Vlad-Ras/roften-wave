@@ -108,12 +108,13 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             if origin:
                 rows.append([InlineKeyboardButton(text="Слушать", web_app=WebAppInfo(url=f"{origin}/personal"))])
             rows.append([button("Медиатека", "ps:library:0"), button("История", "ps:history")])
-            rows.append([button("Доступ для плеера", "ps:key")])
+            rows.append([button("Ссылка на аудиопоток", "ps:key")])
         if owner in config.telegram_admin_ids:
             rows.append([button("Управление станциями", "ps:admin")])
         await message.answer(text, reply_markup=keyboard(*rows) if rows else None)
 
     @router.message(Command("station"))
+    @router.message(Command("help"), ~F.from_user.id.in_(config.telegram_admin_ids))
     @router.message(CommandStart(), ~F.from_user.id.in_(config.telegram_admin_ids))
     async def station_command(message: Message, state: FSMContext) -> None:
         await state.clear()
@@ -225,18 +226,16 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             if not origin:
                 raise StationError("HTTPS-адрес плеера пока не настроен.")
             station = stations.active(callback.from_user.id)
-            stream_key(config.session_secret, station, native=True)
-            station = stations.rotate_access(station.owner)
             key = stream_key(config.session_secret, station, native=True)
         except StationError as exc:
             await callback.answer(str(exc), show_alert=True)
             return
         await callback.answer()
         await callback.message.answer(
-            f"Поток: {origin}/personal/stream.mp3\n"
-            f"Для клиента с поддержкой заголовков HTTP:\nAuthorization: Bearer {key}\n"
-            "Ключ действует 30 дней. Выдача нового ключа отзывает предыдущий.",
-            protect_content=True,
+            f"{origin}/personal/stream.mp3?key={key}\n\n"
+            "Скопируй ссылку в AvilixRadio или другой MP3-плеер. "
+            "Ею можно поделиться. Ссылка действует 30 дней или до отключения станции.",
+            disable_web_page_preview=True,
         )
 
     @router.callback_query(F.data.regexp(TRACK_ACTION))
@@ -319,5 +318,13 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
             await message.answer("Не удалось получить аудио по этой ссылке.")
         else:
             await message.answer(audio.title, reply_markup=audio_keyboard(audio))
+
+    @router.message(F.text.startswith("/"), ~F.from_user.id.in_(config.telegram_admin_ids))
+    async def unknown_command(message: Message) -> None:
+        await message.answer("Эта команда недоступна. Для личной станции открой /station.")
+
+    @router.callback_query(F.data, ~F.from_user.id.in_(config.telegram_admin_ids))
+    async def unavailable_button(callback: CallbackQuery) -> None:
+        await callback.answer("Действие недоступно. Открой /station.", show_alert=True)
 
     return router
