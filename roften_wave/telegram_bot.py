@@ -14,12 +14,15 @@ from .diagnostics import check_local, check_yandex
 from .player import Player
 from .station_status import fetch_air_status, format_air_status
 from .air_monitor import AirAlertState
+from .personal import PersonalStations
+from .personal_bot import personal_router
 from .yandex import TRACK_ID, YandexSource
 
 log = logging.getLogger(__name__)
 
 
-async def launch_bot(config: Config, source: YandexSource, store: Store, player: Player) -> None:
+async def launch_bot(config: Config, source: YandexSource, store: Store, player: Player,
+                     stations: PersonalStations) -> None:
     router = Router()
     router.message.filter(F.from_user.id.in_(config.telegram_admin_ids))
     router.callback_query.filter(F.from_user.id.in_(config.telegram_admin_ids))
@@ -107,6 +110,7 @@ async def launch_bot(config: Config, source: YandexSource, store: Store, player:
              InlineKeyboardButton(text="📊 Статистика", callback_data="control:stats")],
             [InlineKeyboardButton(text="🔀 Перемешать", callback_data="control:shuffle"),
              InlineKeyboardButton(text="🧹 Убрать повторы", callback_data="control:dedupe")],
+            [InlineKeyboardButton(text="Управление станциями", callback_data="ps:admin")],
         ])
         await message.answer(
             "🎵 Roften Wave — пульт радио\n"
@@ -344,6 +348,7 @@ async def launch_bot(config: Config, source: YandexSource, store: Store, player:
 
     bot = Bot(config.telegram_token)
     dp = Dispatcher()
+    dp.include_router(personal_router(config, stations))
     dp.include_router(router)
 
     async def monitor_air() -> None:

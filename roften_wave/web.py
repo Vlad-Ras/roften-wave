@@ -13,13 +13,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 
 from .config import load_config
 from .db import Store
 from .diagnostics import check_local, check_yandex
+from .personal import PersonalStations, StationError, station_signer, station_stream, stream_key, telegram_identity
 from .player import Player
 from .yandex import TRACK_ID, YandexSource
 
@@ -28,6 +29,7 @@ config = load_config()
 store = Store(config.data_dir / "wave.sqlite3")
 source = YandexSource(config.yandex_token)
 player = Player(store, source, config)
+personal_stations = PersonalStations(store, config.data_dir / "personal-audio")
 
 
 def serializer() -> URLSafeTimedSerializer:
@@ -64,12 +66,13 @@ def ensure_valid_public_url(value: str) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    personal_stations.remove_untracked_files()
     if config.auto_start:
         player.start()
     bot_task = None
     if config.telegram_token and config.telegram_admin_ids:
         from .telegram_bot import launch_bot
-        bot_task = asyncio.create_task(launch_bot(config, source, store, player))
+        bot_task = asyncio.create_task(launch_bot(config, source, store, player, personal_stations))
     elif config.telegram_token:
         log.warning("Telegram bot disabled: TELEGRAM_ADMIN_IDS is empty")
     yield
@@ -93,9 +96,12 @@ _login_lock = threading.Lock()
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
+    if request.url.path == "/personal":
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' https://telegram.org; object-src 'none'; frame-ancestors https://web.telegram.org"
+    else:
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -122,6 +128,55 @@ def css():
 def health():
     # Liveness only; does not expose station secrets or readiness.
     return {"ok": True}
+
+
+@app.get("/personal")
+def personal_page():
+    return FileResponse(STATIC_DIR / "personal.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/personal.js")
+def personal_javascript():
+    return FileResponse(STATIC_DIR / "personal.js", media_type="text/javascript")
+
+
+class TelegramSession(BaseModel):
+    init_data: str = Field(min_length=1, max_length=8192)
+
+
+@app.post("/personal/session")
+def personal_session(body: TelegramSession, response: Response):
+    try:
+        owner = telegram_identity(body.init_data, config.telegram_token)
+        station = personal_stations.active(owner)
+        token = stream_key(config.session_secret, station)
+    except StationError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie("wave_personal", token, max_age=3600, path="/personal", httponly=True,
+                        secure=config.secure_cookies, samesite="none" if config.secure_cookies else "lax")
+    return {"ok": True}
+
+
+@app.get("/personal/stream.mp3")
+async def personal_audio(request: Request):
+    header = request.headers.get("Authorization", "")
+    link_key = request.query_params.get("key")
+    native = link_key is not None or header.startswith("Bearer ")
+    value = link_key if link_key is not None else (header[7:] if native else request.cookies.get("wave_personal", ""))
+    try:
+        data = station_signer(config.session_secret).loads(value, max_age=30 * 86400 if native else 3600)
+        owner, revision = data["owner"], data["revision"]
+        if data["native"] is not native or not personal_stations.can_stream(owner, revision):
+            raise StationError("Доступ отозван.")
+    except (StationError, BadSignature, KeyError, TypeError) as exc:
+        raise HTTPException(401, "Требуется доступ к личной станции.") from exc
+    if owner in personal_stations.listeners:
+        raise HTTPException(409, "Станция уже воспроизводится.")
+    if personal_stations.next_audio(owner) is None:
+        raise HTTPException(404, "Очередь пуста.")
+    return StreamingResponse(station_stream(personal_stations, owner, revision), media_type="audio/mpeg",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 class Login(BaseModel):
