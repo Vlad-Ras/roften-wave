@@ -120,3 +120,24 @@ An actual end-to-end check needs real credentials and a reachable DJ port: find 
 ## Development status (0.1.3)
 
 This source release is published to GitHub and is managed by the production CD workflow. Deployment succeeds only after VPS credentials and Docker permissions are configured; verify actual status in Actions and on the VDS. AzuraCast is not changed by CD. Run synthetic tests locally with `python -m pytest -q`; the suite tests cache reuse, rapid candidate replacement and deletion of stale files, recovery, auth/CSRF, FFmpeg audio delivery to a fake Icecast endpoint, and HTTP metadata formatting. Real Yandex OAuth/account behavior and AzuraCast's installed API have not been tested.
+
+## Личные станции
+
+Игрок отправляет боту /station и указывает ник Minecraft. Администратор
+принимает или отклоняет заявку из личного чата с ботом. Команда /stations
+открывает список заявок и выданных станций. Отключение отзывает доступ к потоку
+и сохраняет файлы и очередь. Отключённые станции занимают место в общем лимите.
+Доступ определяется Telegram ID. Ник Minecraft отображается в заявке.
+
+Поддерживается до 20 выданных станций. На каждой станции можно хранить до
+5 000 000 000 байт аудио. Незаконченные загрузки удаляются, если превышают
+доступное место. Из Telegram принимаются файлы до 20 МБ. Для загрузки прямых
+HTTPS-ссылок укажите доверенные хосты в PERSONAL_MEDIA_HOSTS через запятую.
+Бот не следует перенаправлениям. Ссылку на Яндекс Музыку или Spotify можно
+привязать к своему аудиофайлу через /station_link.
+
+Для встроенного плеера задайте HTTPS-адрес в PUBLIC_APP_URL. Игрок открывает
+плеер из Telegram. Кнопка «Доступ для плеера» выдаёт отдельный ключ на 30 дней
+для HTTP-плеера с заголовком Authorization: Bearer. Один URL потока доступа
+не даёт. Плейлист воспроизводится по мере подключения владельца к потоку
+Roften Wave. Для личных станций используется поток Roften Wave с авторизацией.
