@@ -171,6 +171,8 @@ async def personal_audio(request: Request):
             raise StationError("Доступ отозван.")
     except (StationError, BadSignature, KeyError, TypeError) as exc:
         raise HTTPException(401, "Требуется доступ к личной станции.") from exc
+    if personal_stations.azura_ready(owner):
+        raise HTTPException(410, "Станция перенесена в AzuraCast. Получи новую ссылку через /stream.")
     if owner in personal_stations.listeners:
         raise HTTPException(409, "Станция уже воспроизводится.")
     if personal_stations.next_audio(owner) is None:
