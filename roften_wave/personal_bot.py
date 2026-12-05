@@ -10,7 +10,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, WebAppInfo
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 import httpx
 
 from .config import Config
@@ -104,9 +104,6 @@ def personal_router(config: Config, stations: PersonalStations) -> Router:
                 f"Медиатека: {size / 1e9:.2f} / {stations.quota / 1e9:g} ГБ\n"
                 "Отправь аудио или ссылку в этот чат."
             )
-            origin = player_origin()
-            if origin:
-                rows.append([InlineKeyboardButton(text="Слушать", web_app=WebAppInfo(url=f"{origin}/personal"))])
             rows.append([button("Медиатека", "ps:library:0"), button("История", "ps:history")])
             rows.append([button("Ссылка на аудиопоток", "ps:key")])
         if owner in config.telegram_admin_ids:
