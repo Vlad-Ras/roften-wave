@@ -4,7 +4,7 @@ import asyncio
 import base64
 import os
 import re
-from pathlib import Path
+from contextlib import suppress
 from urllib.parse import urlsplit
 
 import httpx
@@ -23,6 +23,7 @@ class AzuraPersonal:
         self.transport = transport
         self.locks: dict[int, asyncio.Lock] = {}
         self.upload_limit = 25_000_000
+        self.upload_slots = asyncio.Semaphore(2)
         with stations.store.lock:
             stations.store.connection.execute("""
                 CREATE TABLE IF NOT EXISTS personal_azura (
@@ -85,7 +86,7 @@ class AzuraPersonal:
             ) as client:
                 response = await client.request(method, self.api_origin + "/api" + path, json=payload)
                 response.raise_for_status()
-                result = response.json()
+                result = response.json() if response.content else {}
                 if isinstance(result, dict) and result.get("success") is False:
                     raise StationError("AzuraCast отклонил операцию.")
                 return result
@@ -218,17 +219,34 @@ class AzuraPersonal:
             raise StationError("Файл больше 25 МБ; требуется отдельный перенос крупного файла.")
         if not path.is_file() or path.stat().st_size != audio.size:
             raise StationError("Локальный аудиофайл отсутствует или повреждён.")
-        remote = f"roften-wave/{audio_id}.mp3"
         with self.stations.store.lock:
             row = self.stations.store.connection.execute(
                 "SELECT remote_path FROM personal_azura_media WHERE owner=? AND audio_id=?", (owner, audio_id)
             ).fetchone()
         if row:
             return row["remote_path"]
-        data = await asyncio.to_thread(path.read_bytes)
-        await self.api("POST", f"/station/{station_id}/files", {
-            "path": remote, "file": base64.b64encode(data).decode("ascii"),
-        })
+        async with self.upload_slots:
+            probe = await asyncio.create_subprocess_exec(
+                "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+                "-format_whitelist", "mp3,mov,ogg,flac,wav,aac", "-show_entries",
+                "format=format_name", "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                output, _ = await asyncio.wait_for(probe.communicate(), timeout=10)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    probe.kill()
+                await probe.wait()
+                raise StationError("Не удалось определить формат аудио.") from None
+            formats = output.decode("ascii", errors="ignore").strip().split(",")
+            ext = next((ext for name, ext in (("mp3", "mp3"), ("mov", "m4a"), ("ogg", "ogg"),
+                       ("flac", "flac"), ("wav", "wav"), ("aac", "aac")) if name in formats), None)
+            if probe.returncode != 0 or not ext:
+                raise StationError("Не удалось определить формат аудио.")
+            remote = f"roften-wave/{audio_id}.{ext}"
+            encoded = await asyncio.to_thread(lambda: base64.b64encode(path.read_bytes()).decode("ascii"))
+            await self.api("POST", f"/station/{station_id}/files", {"path": remote, "file": encoded})
         await self.api("PUT", f"/station/{station_id}/files/batch", {
             "do": "playlist", "playlists": [playlist_id], "files": [remote], "dirs": [],
         })
@@ -274,8 +292,27 @@ class AzuraPersonal:
     async def set_enabled(self, owner, enabled):
         async with self.lock(owner):
             station_id = await self.verify_mapping(owner)
+            await self.api("PUT", f"/admin/station/{station_id}", {"is_enabled": enabled})
             if enabled:
                 await self.api("POST", f"/station/{station_id}/restart")
             else:
-                await self.api("POST", f"/station/{station_id}/backend/stop")
                 await self.api("POST", f"/station/{station_id}/frontend/stop")
+                await self.api("POST", f"/station/{station_id}/backend/stop")
+
+    async def remove(self, owner, audio_id):
+        async with self.lock(owner):
+            self.stations.active(owner)
+            self.stations.audio(owner, audio_id)
+            station_id = await self.verify_mapping(owner)
+            with self.stations.store.lock:
+                row = self.stations.store.connection.execute(
+                    "SELECT remote_path FROM personal_azura_media WHERE owner=? AND audio_id=?",
+                    (owner, audio_id),
+                ).fetchone()
+            if row:
+                await self.api("PUT", f"/station/{station_id}/files/batch", {
+                    "do": "delete", "files": [row["remote_path"]], "dirs": [],
+                })
+            self.stations.remove_audio(owner, audio_id)
+            with self.stations.transaction() as db:
+                db.execute("DELETE FROM personal_azura_media WHERE owner=? AND audio_id=?", (owner, audio_id))
