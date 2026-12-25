@@ -2,8 +2,7 @@
 services:
   wave:
     networks:
-      telegram-egress:
-        gw_priority: -1
+      telegram-egress: {}
 networks:
   telegram-egress:
     external: true

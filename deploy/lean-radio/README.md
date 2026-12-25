@@ -94,7 +94,8 @@ POST доступна Wave по внутренней сети с отдельн�
    Имя и пароль следует кодировать как части URL (percent-encoding).
    Используйте дополнительный файл `-f compose.telegram-proxy.yaml` после
    `-f compose.lean-radio.yaml`. Он подключает Wave к уже созданной приватной
-   внешней сети `cortex-telegram-egress` того же rootless Docker, в которой
+   внешней сети `cortex-telegram-egress` того же rootless Docker (сеть
+   должна быть создана с `--internal`, чтобы не изменять основной маршрут), в которой
    расположен сервис `telegram-proxy` (HTTP CONNECT, порт 10809 без
    публикации на хосте). Не подключайте к ней остальные сервисы радио.
    Переменная прокси передаётся только Telegram Bot API через aiogram;

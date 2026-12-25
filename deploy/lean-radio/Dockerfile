@@ -6,5 +6,5 @@ RUN printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && chmod +x /usr/sbin/
  && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /state && chown 65534:65534 /state
 WORKDIR /app
-COPY icecast.py adapter.py fallback.liq select_track.py ./
+COPY --chmod=0644 icecast.py adapter.py fallback.liq select_track.py ./
 USER 65534:65534
