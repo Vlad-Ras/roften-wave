@@ -1,0 +1,33 @@
+# Alternate compose file for the lean radio migration, not an override of the legacy stack.
+name: roften-wave
+services:
+  wave:
+    build: .
+    image: roften-wave:lean-radio
+    container_name: roften-wave
+    restart: unless-stopped
+    env_file: ${WAVE_ENV_FILE:?Set WAVE_ENV_FILE to the private configuration path}
+    init: true
+    ports:
+      - "127.0.0.1:${WAVE_HTTP_PORT:-18062}:8787"
+    volumes:
+      - wave_data:/data
+    networks:
+      - default
+      - radio
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  wave_data:
+networks:
+  radio:
+    external: true
+    name: roften-lean-radio_default

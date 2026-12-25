@@ -69,7 +69,7 @@ def fetch_air_status(config: Config) -> dict[str, object]:
         "dj": _display(live.get("streamer_name"), 80),
         "song": text or "Не указано",
         "listeners": _listener_count(listeners.get("current")),
-        "unique": _listener_count(listeners.get("unique")),
+        "unique": None if listeners.get("unique") is None else _listener_count(listeners.get("unique")),
     }
 
 
@@ -82,9 +82,10 @@ def format_air_status(status: dict[str, object]) -> str:
         source = "🎙 Live DJ" + (f": {dj}" if dj else "")
     else:
         source = "🎶 AutoDJ / резервный источник"
+    unique = status["unique"] if status["unique"] is not None else "н/д"
     return (
-        "📡 AzuraCast — фактический эфир\n"
+        "📡 Радио — фактический эфир\n"
         f"Источник: {source}\n"
         f"Трек: {status['song']}\n"
-        f"Слушатели: {status['listeners']} (уникальных: {status['unique']})"
+        f"Слушатели: {status['listeners']} (уникальных: {unique})"
     )

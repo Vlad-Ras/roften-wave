@@ -89,3 +89,16 @@ def test_air_status_excludes_credentials_even_when_api_fails(monkeypatch):
                         lambda **kwargs: original(transport=transport, **kwargs))
     with pytest.raises(httpx.HTTPStatusError):
         fetch_air_status(replace(configured(), azuracast_api_key=token, dj_password=token))
+
+
+def test_air_status_does_not_invent_unique_listeners(monkeypatch):
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+        "is_online": True, "live": {}, "now_playing": {},
+        "listeners": {"current": 2, "unique": None},
+    }))
+    original = httpx.Client
+    monkeypatch.setattr("roften_wave.station_status.httpx.Client",
+                        lambda **kwargs: original(transport=transport, **kwargs))
+    status = fetch_air_status(configured())
+    assert status["listeners"] == 2 and status["unique"] is None
+    assert "уникальных: н/д" in format_air_status(status)

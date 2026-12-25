@@ -1,0 +1,9 @@
+# Optional overlay for Wave in the same rootless engine as the private proxy.
+services:
+  wave:
+    networks:
+      telegram-egress: {}
+networks:
+  telegram-egress:
+    external: true
+    name: cortex-telegram-egress

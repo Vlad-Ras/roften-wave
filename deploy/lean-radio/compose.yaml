@@ -1,0 +1,48 @@
+name: roften-lean-radio
+services:
+  icecast:
+    image: roften-lean-radio:stage
+    build:
+      context: .
+    restart: unless-stopped
+    init: true
+    command: ["python3", "/app/icecast.py"]
+    environment:
+      RADIO_ADMIN_PASSWORD: ${RADIO_ADMIN_PASSWORD:?}
+      RADIO_LIVE_PASSWORD: ${RADIO_LIVE_PASSWORD:?}
+      RADIO_FALLBACK_PASSWORD: ${RADIO_FALLBACK_PASSWORD:?}
+    ports:
+      - "127.0.0.1:${RADIO_ICECAST_PORT:-18060}:8000"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  fallback:
+    image: roften-lean-radio:stage
+    restart: unless-stopped
+    init: true
+    depends_on: [icecast]
+    command: ["liquidsoap", "/app/fallback.liq"]
+    environment:
+      RADIO_FALLBACK_PASSWORD: ${RADIO_FALLBACK_PASSWORD:?}
+      RADIO_ENABLE_CHRISTMAS: ${RADIO_ENABLE_CHRISTMAS:-0}
+    volumes:
+      - "${RADIO_MEDIA_DIR:?}:/media:ro"
+      - radio_state:/state
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  adapter:
+    image: roften-lean-radio:stage
+    restart: unless-stopped
+    init: true
+    depends_on: [icecast]
+    command: ["python3", "/app/adapter.py"]
+    environment:
+      RADIO_ADMIN_PASSWORD: ${RADIO_ADMIN_PASSWORD:?}
+      RADIO_API_KEY: ${RADIO_API_KEY:?}
+    ports:
+      - "127.0.0.1:${RADIO_API_PORT:-18061}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+
+volumes:
+  radio_state:
