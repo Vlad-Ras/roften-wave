@@ -5,6 +5,7 @@ import logging
 import contextlib
 
 from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, BotCommand, MenuButtonCommands
 
@@ -19,6 +20,12 @@ from .personal_bot import personal_router
 from .yandex import TRACK_ID, YandexSource
 
 log = logging.getLogger(__name__)
+
+
+def create_bot(config: Config) -> Bot:
+    if config.telegram_proxy_url:
+        return Bot(config.telegram_token, session=AiohttpSession(proxy=config.telegram_proxy_url))
+    return Bot(config.telegram_token)
 
 
 async def launch_bot(config: Config, source: YandexSource, store: Store, player: Player,
@@ -346,7 +353,7 @@ async def launch_bot(config: Config, source: YandexSource, store: Store, player:
         except Exception as exc:
             await callback.answer(f"Ошибка: {type(exc).__name__}", show_alert=True)
 
-    bot = Bot(config.telegram_token)
+    bot = create_bot(config)
     try:
         await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
         await bot.set_my_commands([

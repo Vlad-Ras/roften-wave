@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import os
 
@@ -27,6 +27,7 @@ class Config:
     telegram_token: str
     telegram_admin_ids: frozenset[int]
     auto_start: bool
+    telegram_proxy_url: str = field(default="", repr=False)
 
     @property
     def radio_configured(self) -> bool:
@@ -60,5 +61,6 @@ def load_config() -> Config:
         azuracast_station_id=env.get("AZURACAST_STATION_ID", ""),
         telegram_token=env.get("TELEGRAM_BOT_TOKEN", ""),
         telegram_admin_ids=ids,
+        telegram_proxy_url=env.get("TELEGRAM_PROXY_URL", "").strip(),
         auto_start=env.get("AUTO_START", "true").lower() in {"1", "yes", "true"},
     )

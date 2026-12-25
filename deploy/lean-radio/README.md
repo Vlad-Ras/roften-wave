@@ -89,6 +89,18 @@ POST доступна Wave по внутренней сети с отдельн�
    Для Telegram и Yandex проверьте доступ отдельно; не меняйте сетевой
    маршрут других служб. Wave и радио используют общий внутренний
    roften-lean-radio_default, API/пароль не публикуются наружу.
+   Если Telegram недоступен напрямую, добавьте только в закрытый .env Wave:
+   `TELEGRAM_PROXY_URL=http://<encoded credentials>@telegram-proxy:10809`.
+   Имя и пароль следует кодировать как части URL (percent-encoding).
+   Используйте дополнительный файл `-f compose.telegram-proxy.yaml` после
+   `-f compose.lean-radio.yaml`. Он подключает Wave к уже созданной приватной
+   внешней сети `cortex-telegram-egress` того же rootless Docker, в которой
+   расположен сервис `telegram-proxy` (HTTP CONNECT, порт 10809 без
+   публикации на хосте). Не подключайте к ней остальные сервисы радио.
+   Переменная прокси передаётся только Telegram Bot API через aiogram;
+   Yandex, FFmpeg, Icecast, локальные API и обычный маршрут не изменяются.
+   Без этой переменной и дополнительного compose-файла Wave работает напрямую.
+   Не задавайте HTTP_PROXY, HTTPS_PROXY, ALL_PROXY глобально.
 5. Перед окончательным переключением остановите старый Wave, выполните
    свежий `export_wave.py`, перенесите его и проверьте manifest и SQLite.
    В целевом движке создайте volume `roften-wave_wave_data`, перенесите
